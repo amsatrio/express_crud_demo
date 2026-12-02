@@ -5,7 +5,7 @@ REST API for hospital **m-biodata** built with Express 5 + MySQL (mysql2/promise
 ## Setup
 
 ```bash
-yarn add express mysql2 dotenv cors
+yarn add express mysql2 dotenv cors multer
 ```
 
 Configure the connection in `.env` (`DB_HOSPITAL_*`), then run:
@@ -26,60 +26,69 @@ Base URL: `http://localhost:3000`
 | GET    | `/v1/hello-world/query` | Hello world from `?message=` |
 | POST   | `/v1/hello-world/payload` | Echo `message` (5-20 chars) |
 | GET    | `/v1/hello-world/error/:type` | Simulate a 503/500 error |
-| POST   | `/v1/hospital/m-biodata` | Create biodata |
-| GET    | `/v1/hospital/m-biodata` | List biodata (`?search=`, `?limit=`, `?offset=`) |
+| POST   | `/v1/hospital/m-biodata` | Create biodata (multipart `image` upload supported) |
+| GET    | `/v1/hospital/m-biodata` | List biodata (`?search=`, `?page=`, `?size=`) |
 | GET    | `/v1/hospital/m-biodata/:id` | Get one biodata |
-| PUT    | `/v1/hospital/m-biodata/:id` | Full update (requires `fullname`) |
-| PATCH  | `/v1/hospital/m-biodata/:id` | Partial update (only supplied fields) |
-| DELETE | `/v1/hospital/m-biodata/:id` | Soft delete (`is_delete = 1`) |
+| PUT    | `/v1/hospital/m-biodata` | Full update (requires `id` in the body) |
+| DELETE | `/v1/hospital/m-biodata/:id` | Delete a biodata record |
 
-Soft-deleted rows (`is_delete = 1`) are excluded from all read endpoints.
+The module mirrors the Go reference module: camelCase JSON fields, `image` stored as a BLOB and
+returned as a base64 string, and `isDelete` controllable through the update endpoint.
 
 ### Request fields
 
 | Field | Required | Notes |
 | ----- | -------- | ----- |
-| `fullname` | create / PUT | max 255 chars |
-| `mobile_phone` | optional | max 15 chars |
-| `image_path` | optional | path or URL of the photo |
-| `created_by` | create | numeric admin id |
-| `modified_by` | PUT / PATCH | numeric admin id |
-| `deleted_by` | DELETE | numeric admin id (body or `?deleted_by=`) |
+| `id` | PUT | Record id for updates; optional on create |
+| `fullname` | optional | max 255 chars |
+| `mobilePhone` | optional | max 15 chars |
+| `image` | optional | file upload (`multipart/form-data`, field name `image`), stored as BLOB |
+| `imagePath` | optional | path or URL of the photo, max 255 chars |
+| `isDelete` | optional | when `true` on update, marks the record as deleted |
+
+Send multipart requests with `curl -F` so the `image` file is uploaded. JSON requests are still
+accepted for requests without an image.
 
 ### Examples
 
 ```bash
-# Create
+# Create with an image
 curl -X POST http://localhost:3000/v1/hospital/m-biodata \
-  -H 'Content-Type: application/json' \
-  -d '{"fullname":"Budi Santoso","mobile_phone":"081234567890","created_by":1}'
+  -F 'fullname=Budi Santoso' \
+  -F 'mobilePhone=081234567890' \
+  -F 'image=@./photo.png'
 
 # List
-curl 'http://localhost:3000/v1/hospital/m-biodata?limit=10&search=Budi'
+curl 'http://localhost:3000/v1/hospital/m-biodata?page=0&size=10&search=Budi'
 
-# Partial update
-curl -X PATCH http://localhost:3000/v1/hospital/m-biodata/1 \
-  -H 'Content-Type: application/json' \
-  -d '{"mobile_phone":"089999999999","modified_by":1}'
+# Update (id in the body, replace the image)
+curl -X PUT http://localhost:3000/v1/hospital/m-biodata \
+  -F 'id=1' \
+  -F 'fullname=Budi Santoso' \
+  -F 'mobilePhone=089999999999' \
+  -F 'image=@./photo.png'
 
-# Soft delete
-curl -X DELETE 'http://localhost:3000/v1/hospital/m-biodata/1?deleted_by=1'
+# Delete
+curl -X DELETE 'http://localhost:3000/v1/hospital/m-biodata/1'
 ```
 
 ## Response format
 
 ```json
-{ "message": "Biodata created successfully", "data": { "id": 1, "fullname": "..." } }
+{ "path": "/v1/hospital/m-biodata/1", "timestamp": "2026-12-02 13:45:10", "status": 200, "message": "success", "data": { "id": 1, "fullname": "..." } }
 ```
+
+Create, update and delete return `{ "path", "timestamp", "status": 200, "message": "success" }`
+without a `data` property.
 
 Errors are produced centrally and return `{ "error": "...", "code": "..." }`:
 
 | Status | `code` | Meaning |
 | ------ | ------ | ------- |
 | 400 | `BAD_REQUEST` / `INVALID_JSON` / `DATA_TOO_LONG` | Validation or malformed payload |
-| 404 | `NOT_FOUND` | Route or record not found |
+| 404 | `NOT_FOUND` | Unmatched route |
 | 409 | `DUPLICATE_ENTRY` / `RECORD_IN_USE` | Database conflict |
-| 413 | `PAYLOAD_TOO_LARGE` | Body exceeds limit |
+| 413 | `PAYLOAD_TOO_LARGE` | Body or uploaded file exceeds limit |
 | 503 | `DATABASE_UNAVAILABLE` | Database unreachable |
 | 500 | — | Unexpected error (details hidden, logged server-side) |
 
@@ -92,10 +101,9 @@ Express has no `@RestControllerAdvice`; the equivalent is a 4-argument error-han
 middleware mounted last:
 
 - `errors/AppError.js` / `errors/http.js` — typed errors (`BadRequestError`, `NotFoundError`, ...)
-- `middleware/errorHandler.js` — the central handler; maps MySQL/body-parser errors and hides internals
+- `middleware/errorHandler.js` — the central handler; maps MySQL/body-parser/multer errors and hides internals
 - `middleware/notFound.js` — 404 for unmatched routes
 - `middleware/requestId.js` — request correlation id
 
 Controllers just `throw` (Express 5 forwards rejected async promises automatically); they do not
 format error responses.
-

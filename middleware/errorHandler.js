@@ -16,6 +16,8 @@ const DB_ERRORS = {
 const BODY_ERRORS = {
   'entity.parse.failed': { status: 400, code: 'INVALID_JSON', message: 'Invalid JSON payload' },
   'entity.too.large': { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Request payload too large' },
+  LIMIT_FILE_SIZE: { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Uploaded file is too large' },
+  LIMIT_UNEXPECTED_FILE: { status: 400, code: 'INVALID_FILE_FIELD', message: 'Unexpected file field' },
 };
 
 function timestamp() {
@@ -56,6 +58,9 @@ export function errorHandler(err, req, res, next) {
     }
   } else if (BODY_ERRORS[err.type]) {
     ({ status, message, code } = BODY_ERRORS[err.type]);
+    errorDetail = message;
+  } else if (BODY_ERRORS[err.code]) {
+    ({ status, message, code } = BODY_ERRORS[err.code]);
     errorDetail = message;
   } else if (DB_ERRORS[err.code]) {
     ({ status, message, code } = DB_ERRORS[err.code]);
