@@ -7,6 +7,8 @@ import { requestId } from './middleware/requestId.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import hospitalRouter from './modules/hospital/routes.js';
+import swaggerUi from 'swagger-ui-express';
+import swaggerSpec from './docs/swagger.js';
 
 dotenv.config({ quiet: true });
 
@@ -25,6 +27,9 @@ app.get('/health', async (req, res) => {
   await hospitalPool.query('SELECT 1');
   res.json({ status: 'ok', database: 'connected' });
 });
+
+app.get('/api-docs.json', (req, res) => res.json(swaggerSpec));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 // Mount Routes
 app.use('/v1/hello-world', helloWorldRouter);
