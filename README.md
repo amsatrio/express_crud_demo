@@ -5,16 +5,19 @@ REST API for hospital **m-biodata** built with Express 5 + MySQL (mysql2/promise
 ## Setup
 
 ```bash
-yarn add express mysql2 dotenv cors multer
+yarn add express mysql2 dotenv cors multer helmet express-rate-limit
 ```
 
-Configure the connection in `.env` (`DB_HOSPITAL_*`), then run:
+Configure the connection in `.env` (`DB_HOSPITAL_*`) and TLS (`SERVER_CERT`,
+`SERVER_CERT_KEY`), then run:
 
 ```bash
 make start        # or: node server.js
 ```
 
-Base URL: `http://localhost:3000`
+Base URL: `https://localhost:7000` (the bundled certificate is self-signed, so CLI clients
+need `-k`). When `SERVER_CERT` / `SERVER_CERT_KEY` are unset or missing, the server falls back
+to HTTP.
 
 ## Endpoints
 
@@ -51,26 +54,64 @@ accepted for requests without an image.
 
 ### Examples
 
+State-changing requests require the CSRF token from the `csrf_` cookie in the
+`X-Csrf-Token` header.
+
 ```bash
+# Fetch a CSRF token (stored in the __Host-csrf_ cookie over HTTPS)
+curl -sk -c cookies.txt https://localhost:7000/health > /dev/null
+CSRF=$(grep csrf_ cookies.txt | awk '{print $7}')
+
 # Create with an image
-curl -X POST http://localhost:3000/v1/hospital/m-biodata \
+curl -X POST https://localhost:7000/v1/hospital/m-biodata -k \
+  -b cookies.txt -H "X-Csrf-Token: $CSRF" \
   -F 'fullname=Budi Santoso' \
   -F 'mobilePhone=081234567890' \
   -F 'image=@./photo.png'
 
 # List
-curl 'http://localhost:3000/v1/hospital/m-biodata?page=0&size=10&search=Budi'
+curl -k 'https://localhost:7000/v1/hospital/m-biodata?page=0&size=10&search=Budi'
 
 # Update (id in the body, replace the image)
-curl -X PUT http://localhost:3000/v1/hospital/m-biodata \
+curl -X PUT https://localhost:7000/v1/hospital/m-biodata -k \
+  -b cookies.txt -H "X-Csrf-Token: $CSRF" \
   -F 'id=1' \
   -F 'fullname=Budi Santoso' \
   -F 'mobilePhone=089999999999' \
   -F 'image=@./photo.png'
 
 # Delete
-curl -X DELETE 'http://localhost:3000/v1/hospital/m-biodata/1'
+curl -X DELETE 'https://localhost:7000/v1/hospital/m-biodata/1' -k \
+  -b cookies.txt -H "X-Csrf-Token: $CSRF"
 ```
+
+## Security
+
+Middleware is ordered like the Go reference: request id, security headers, CORS, CSRF,
+rate limiting, then body parsing.
+
+| Middleware | Behavior |
+| ---------- | -------- |
+| TLS | HTTPS server using `SERVER_CERT` / `SERVER_CERT_KEY`; falls back to HTTP when the files are missing |
+| `helmet` | CSP, HSTS (2 years, preload), `X-Content-Type-Options`, `X-Frame-Options`, and other security headers on every response |
+| CORS | Allowed origins from `CORS_ALLOW_ORIGINS` (comma separated, `*` for all). Allows `X-Csrf-Token`, `Authorization` and caches preflight for 1 hour |
+| CSRF | Double submit cookie: token in `csrf_` cookie over HTTP or `__Host-csrf_` over HTTPS, required in `X-Csrf-Token` for POST/PUT/PATCH/DELETE |
+| Limiter | Per-IP request limit, defaults to 100 requests per 30 seconds. Returns 429 with `Retry-After` |
+
+Tunable environment variables:
+
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `SERVER_PORT` | `3000` | Listen port (falls back to `PORT`) |
+| `SERVER_HOST` | `127.0.0.1` | Listen host (falls back to `HOST`) |
+| `SERVER_CERT` | — | Path to the TLS certificate (PEM) |
+| `SERVER_CERT_KEY` | — | Path to the TLS private key (PEM) |
+| `CORS_ALLOW_ORIGINS` | `*` | Comma-separated allowed origins |
+| `CSRF_COOKIE_SECURE` | auto | Override cookie `Secure`; defaults to the request protocol |
+| `CSRF_COOKIE_NAME` | `csrf_` / `__Host-csrf_` | Override the CSRF cookie name |
+| `CSRF_HEADER_NAME` | `X-Csrf-Token` | Override the CSRF header name |
+| `RATE_LIMIT_MAX` | `100` | Requests allowed per window |
+| `RATE_LIMIT_WINDOW_MS` | `30000` | Rate limit window in milliseconds |
 
 ## Response format
 
@@ -86,9 +127,11 @@ Errors are produced centrally and return `{ "error": "...", "code": "..." }`:
 | Status | `code` | Meaning |
 | ------ | ------ | ------- |
 | 400 | `BAD_REQUEST` / `INVALID_JSON` / `DATA_TOO_LONG` | Validation or malformed payload |
+| 403 | `FORBIDDEN` | Missing or invalid CSRF token |
 | 404 | `NOT_FOUND` | Unmatched route |
 | 409 | `DUPLICATE_ENTRY` / `RECORD_IN_USE` | Database conflict |
 | 413 | `PAYLOAD_TOO_LARGE` | Body or uploaded file exceeds limit |
+| 429 | — | Rate limit exceeded (see `Retry-After`) |
 | 503 | `DATABASE_UNAVAILABLE` | Database unreachable |
 | 500 | — | Unexpected error (details hidden, logged server-side) |
 

@@ -159,7 +159,7 @@ const spec = {
   },
   servers: [
     { url: '/', description: 'Current server' },
-    { url: 'http://localhost:3000', description: 'Local development' }
+    { url: 'https://localhost:7000', description: 'Local development (HTTPS)' }
   ],
   tags: [
     { name: 'Health', description: 'Liveness and database connectivity check.' },
